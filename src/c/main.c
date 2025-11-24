@@ -8,26 +8,20 @@ static Window *window;
 #define LINE_BUF 128
 
 static TextLayer *text_layers[MAX_LINES];
-/* Persistent buffers for text shown in each layer. Must remain valid
- * after the inbox handler returns because TextLayer stores only a pointer
- * to the provided string.
- */
+
 static char line_texts[MAX_LINES][LINE_BUF];
 
 const uint32_t inbox_size = 64;
 const uint32_t outbox_size = 256;
 
-/* parse_json_lines removed — message keys are sent individually now. */
-
 static void inbox_received_callback(DictionaryIterator *iter, void *context)
 {
   APP_LOG(APP_LOG_LEVEL_INFO, "Inbox received");
 
-    /* Log every tuple in the incoming dictionary (INFO level so it appears
-     * in standard logs). This helps diagnose why earlier runs only showed
-     * the initial "Inbox received" line.
-     */
     Tuple *t_iter = dict_read_first(iter);
+    if (!t_iter) {
+      APP_LOG(APP_LOG_LEVEL_INFO, "Inbox iterator contains no tuples");
+    }
     for (; t_iter; t_iter = dict_read_next(iter)) {
       if (t_iter->type == TUPLE_CSTRING && t_iter->value && t_iter->value->cstring) {
         APP_LOG(APP_LOG_LEVEL_INFO, "Incoming tuple key=%lu type=STRING value=%s", (unsigned long)t_iter->key, t_iter->value->cstring);
@@ -81,13 +75,6 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context)
       snprintf(line_texts[4], LINE_BUF, "DMs: %s", t_dms->value->cstring);
     } else {
       APP_LOG(APP_LOG_LEVEL_DEBUG, "dms key not present");
-    }
-
-    /* Legacy: if there's a `text` tuple but no individual keys, show the raw JSON in the last line */
-    Tuple *text_tuple = dict_find(iter, MESSAGE_KEY_text);
-    if (text_tuple && text_tuple->value && text_tuple->value->cstring && line_texts[0][0] == '\0') {
-      APP_LOG(APP_LOG_LEVEL_INFO, "Using legacy text tuple: %s", text_tuple->value->cstring);
-      snprintf(line_texts[5], LINE_BUF, "%s", text_tuple->value->cstring);
     }
 
     /* Update text layers; leave any unused lines blank */
