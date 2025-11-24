@@ -29,6 +29,11 @@
       "watchface": false
     },
     "messageKeys": [
+      "prct",
+      "migration",
+      "users",
+      "files",
+      "dms",
       "text"
     ],
     "resources": {

@@ -17,98 +17,82 @@ static char line_texts[MAX_LINES][LINE_BUF];
 const uint32_t inbox_size = 64;
 const uint32_t outbox_size = 256;
 
-/* Parse top-level JSON key/value pairs into out_lines. Returns number of lines parsed.
- * out_lines should be an array of `max_lines` strings each of size LINE_BUF.
- */
-static int parse_json_lines(const char *json, char out_lines[][LINE_BUF], int max_lines) {
-  if (!json || !out_lines || max_lines <= 0) return 0;
-  const char *p = json;
-  int line_count = 0;
-
-  while (p && *p && line_count < max_lines) {
-    /* Find next quoted key */
-    const char *q1 = strchr(p, '"');
-    if (!q1) break;
-    const char *kstart = q1 + 1;
-    const char *kend = strchr(kstart, '"');
-    if (!kend) break;
-    size_t klen = kend - kstart;
-    char key[64] = {0};
-    if (klen >= sizeof(key)) klen = sizeof(key)-1;
-    strncpy(key, kstart, klen);
-
-    /* Move after key */
-    p = kend + 1;
-    /* Find colon */
-    p = strchr(p, ':');
-    if (!p) break;
-    p++; /* after colon */
-    while (*p && isspace((unsigned char)*p)) p++;
-
-    char val[LINE_BUF] = {0};
-    if (*p == '"') {
-      /* string value */
-      const char *vstart = p + 1;
-      const char *vend = strchr(vstart, '"');
-      if (!vend) break;
-      size_t vlen = vend - vstart;
-      if (vlen >= sizeof(val)) vlen = sizeof(val)-1;
-      strncpy(val, vstart, vlen);
-      p = vend + 1;
-    } else {
-      /* number, true, false, null or unquoted value */
-      const char *vstart = p;
-      const char *vend = vstart;
-      while (*vend && *vend != ',' && *vend != '}' && !isspace((unsigned char)*vend)) vend++;
-      size_t vlen = vend - vstart;
-      if (vlen >= sizeof(val)) vlen = sizeof(val)-1;
-      strncpy(val, vstart, vlen);
-      /* trim trailing spaces */
-      size_t tv = strlen(val);
-      while (tv > 0 && isspace((unsigned char)val[tv-1])) { val[tv-1] = '\0'; tv--; }
-      p = vend;
-    }
-
-    /* Write into out_lines[line_count] as "key: value" */
-    snprintf(out_lines[line_count], LINE_BUF, "%s: %s", key, val);
-    line_count++;
-  }
-
-  return line_count;
-}
+/* parse_json_lines removed — message keys are sent individually now. */
 
 static void inbox_received_callback(DictionaryIterator *iter, void *context)
 {
   APP_LOG(APP_LOG_LEVEL_INFO, "Inbox received");
 
+    /* Log every tuple in the incoming dictionary (INFO level so it appears
+     * in standard logs). This helps diagnose why earlier runs only showed
+     * the initial "Inbox received" line.
+     */
+    Tuple *t_iter = dict_read_first(iter);
+    for (; t_iter; t_iter = dict_read_next(iter)) {
+      if (t_iter->type == TUPLE_CSTRING && t_iter->value && t_iter->value->cstring) {
+        APP_LOG(APP_LOG_LEVEL_INFO, "Incoming tuple key=%lu type=STRING value=%s", (unsigned long)t_iter->key, t_iter->value->cstring);
+      } else {
+        APP_LOG(APP_LOG_LEVEL_INFO, "Incoming tuple key=%lu type=%d int=%ld", (unsigned long)t_iter->key, (int)t_iter->type, (long)t_iter->value->int32);
+      }
+    }
+
+    for (int i = 0; i < MAX_LINES; i++) line_texts[i][0] = '\0';
+
+    Tuple *t_prct = dict_find(iter, MESSAGE_KEY_prct);
+    if (t_prct) {
+      if (t_prct->type == TUPLE_CSTRING && t_prct->value->cstring) {
+        APP_LOG(APP_LOG_LEVEL_INFO, "Found prct (cstring): %s", t_prct->value->cstring);
+        snprintf(line_texts[0], LINE_BUF, "Percent: %s", t_prct->value->cstring);
+      } else {
+        APP_LOG(APP_LOG_LEVEL_INFO, "Found prct (int): %ld", (long)t_prct->value->int32);
+        snprintf(line_texts[0], LINE_BUF, "Percent: %ld", (long)t_prct->value->int32);
+      }
+    } else {
+      APP_LOG(APP_LOG_LEVEL_DEBUG, "prct key not present in message");
+    }
+
+    Tuple *t_mig = dict_find(iter, MESSAGE_KEY_migration);
+    if (t_mig && t_mig->value->cstring) {
+      APP_LOG(APP_LOG_LEVEL_INFO, "Found migration: %s", t_mig->value->cstring);
+      snprintf(line_texts[1], LINE_BUF, "Migration: %s", t_mig->value->cstring);
+    } else {
+      APP_LOG(APP_LOG_LEVEL_DEBUG, "migration key not present");
+    }
+
+    Tuple *t_users = dict_find(iter, MESSAGE_KEY_users);
+    if (t_users && t_users->value->cstring) {
+      APP_LOG(APP_LOG_LEVEL_INFO, "Found users: %s", t_users->value->cstring);
+      snprintf(line_texts[2], LINE_BUF, "Users: %s", t_users->value->cstring);
+    } else {
+      APP_LOG(APP_LOG_LEVEL_DEBUG, "users key not present");
+    }
+
+    Tuple *t_files = dict_find(iter, MESSAGE_KEY_files);
+    if (t_files && t_files->value->cstring) {
+      APP_LOG(APP_LOG_LEVEL_INFO, "Found files: %s", t_files->value->cstring);
+      snprintf(line_texts[3], LINE_BUF, "Files: %s", t_files->value->cstring);
+    } else {
+      APP_LOG(APP_LOG_LEVEL_DEBUG, "files key not present");
+    }
+
+    Tuple *t_dms = dict_find(iter, MESSAGE_KEY_dms);
+    if (t_dms && t_dms->value->cstring) {
+      APP_LOG(APP_LOG_LEVEL_INFO, "Found dms: %s", t_dms->value->cstring);
+      snprintf(line_texts[4], LINE_BUF, "DMs: %s", t_dms->value->cstring);
+    } else {
+      APP_LOG(APP_LOG_LEVEL_DEBUG, "dms key not present");
+    }
+
+    /* Legacy: if there's a `text` tuple but no individual keys, show the raw JSON in the last line */
     Tuple *text_tuple = dict_find(iter, MESSAGE_KEY_text);
-    if (text_tuple)
-    {
-        if (!text_layers[0]) {
-          APP_LOG(APP_LOG_LEVEL_WARNING, "Text layers not ready yet; ignoring message");
-          return;
-        }
-        APP_LOG(APP_LOG_LEVEL_DEBUG, "Text: %s", text_tuple->value->cstring);
+    if (text_tuple && text_tuple->value && text_tuple->value->cstring && line_texts[0][0] == '\0') {
+      APP_LOG(APP_LOG_LEVEL_INFO, "Using legacy text tuple: %s", text_tuple->value->cstring);
+      snprintf(line_texts[5], LINE_BUF, "%s", text_tuple->value->cstring);
+    }
 
-        const char *json = text_tuple->value->cstring;
-        for (int i = 0; i < MAX_LINES; i++) line_texts[i][0] = '\0';
-        int n = parse_json_lines(json, line_texts, MAX_LINES);
-
-        if (n > 0) {
-          for (int i = 0; i < MAX_LINES; i++) {
-            if (i < n) {
-              text_layer_set_text(text_layers[i], line_texts[i]);
-            } else {
-              /* Clear remaining lines */
-              text_layer_set_text(text_layers[i], "");
-            }
-          }
-        } else {
-          /* No parsed pairs; display raw JSON in first line and clear others */
-          snprintf(line_texts[0], LINE_BUF, "%s", json);
-          text_layer_set_text(text_layers[0], line_texts[0]);
-          for (int i = 1; i < MAX_LINES; i++) text_layer_set_text(text_layers[i], "");
-        }
+    /* Update text layers; leave any unused lines blank */
+    for (int i = 0; i < MAX_LINES; i++) {
+      if (text_layers[i]) text_layer_set_text(text_layers[i], line_texts[i]);
     }
 }
 
@@ -124,7 +108,9 @@ static void window_load(Window *window)
   for (int i = 0; i < MAX_LINES; i++) {
     text_layers[i] = text_layer_create(GRect(0, start_y + i * line_height, bounds.size.w, line_height));
     text_layer_set_text_alignment(text_layers[i], GTextAlignmentCenter);
-    if (i == 0) text_layer_set_text(text_layers[i], "Loading");
+    /* If we have buffered text from an earlier incoming message, show it; otherwise show Loading on first line */
+    if (line_texts[i][0] != '\0') text_layer_set_text(text_layers[i], line_texts[i]);
+    else if (i == 0) text_layer_set_text(text_layers[i], "Loading");
     else text_layer_set_text(text_layers[i], "");
     layer_add_child(window_layer, text_layer_get_layer(text_layers[i]));
   }
